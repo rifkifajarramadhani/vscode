@@ -109,6 +109,7 @@ suite('Sessions - SessionsListModel', () => {
 			sorting: SessionsSorting.Updated,
 			separateGroupsAndWorkspaces: false,
 			listWorkspaces: undefined,
+			listedWorkspaceLabels: [],
 			scoped: false,
 			hasSessionScope: false,
 			scopeBar: false,
@@ -600,6 +601,29 @@ suite('Sessions - SessionsListModel', () => {
 		}, {
 			headStart: [{ section: SessionInboxSection.ReadyForYou, children: [{ session: 'input' }, { session: 'recent' }, { session: 'failing' }] }],
 			strict: [{ section: SessionInboxSection.ReadyForYou, children: [{ session: 'failing' }, { session: 'input' }, { session: 'recent' }] }],
+		});
+	});
+
+	test('lists empty listedWorkspaceLabels with placeholder without capping them behind "+N more"', () => {
+		const oldA = createSession('a1', { workspaceLabel: 'Alpha', updatedAt: NOW - FOUR_DAYS_MS - 10_000 });
+		const oldB = createSession('b1', { workspaceLabel: 'Beta', updatedAt: NOW - FOUR_DAYS_MS - 20_000 });
+
+		const result = buildSessionsListModel(createInput({
+			grouping: SessionsGrouping.Workspace,
+			sessions: [oldA, oldB],
+			listedWorkspaceLabels: ['FreshEmpty'],
+		}));
+
+		assert.deepStrictEqual({
+			tree: describeNodes(result.children),
+			moreFolders: [...result.snapshot.moreFolderSectionIds],
+		}, {
+			tree: [
+				{ section: 'workspace:Alpha', children: [{ session: 'a1' }] },
+				{ section: 'workspace:Beta', children: [{ session: 'b1' }] },
+				{ section: 'workspace:FreshEmpty', children: [{ placeholder: 'workspace:FreshEmpty' }] },
+			],
+			moreFolders: [],
 		});
 	});
 });

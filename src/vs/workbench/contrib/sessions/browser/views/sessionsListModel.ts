@@ -229,6 +229,7 @@ export interface ISessionsListModelInput {
 	readonly sorting: SessionsSorting;
 	readonly separateGroupsAndWorkspaces: boolean;
 	readonly listWorkspaces: ISessionListWorkspaces | undefined;
+	readonly listedWorkspaceLabels: readonly string[];
 	readonly scoped: boolean;
 	readonly hasSessionScope: boolean;
 	readonly scopeBar: boolean;
@@ -421,6 +422,7 @@ export function buildSessionsListModel(input: ISessionsListModelInput, precomput
 		sorting,
 		separateGroupsAndWorkspaces,
 		listWorkspaces,
+		listedWorkspaceLabels,
 		scoped,
 		hasSessionScope,
 		scopeBar,
@@ -573,6 +575,7 @@ export function buildSessionsListModel(input: ISessionsListModelInput, precomput
 		hasQuickChatsSection,
 		listWorkspaces,
 		inboxPriorityOrder,
+		listedWorkspaceLabels,
 		now,
 	);
 
@@ -965,8 +968,8 @@ export function buildSessionsListModel(input: ISessionsListModelInput, precomput
 		if (section.id === QUICK_CHATS_SECTION_ID && section.sessions.length === 0) {
 			sectionChildren = [{ element: { placeholder: true as const, sectionId: section.id, label: localize('noChats', "No chats") } }];
 		}
-		// A workspace without sessions says so, as a custom group does
-		if (section.workspace && section.sessions.length === 0) {
+		// A workspace without sessions says so, as a custom group does, also one that lists by label
+		if ((section.workspace || grouping === SessionsGrouping.Workspace && getSessionSectionType(section.id) === 'workspace') && section.sessions.length === 0) {
 			sectionChildren = [{ element: { placeholder: true as const, sectionId: section.id, label: localize('noSessionsInWorkspace', "No sessions in this workspace") } }];
 		}
 
@@ -1382,7 +1385,9 @@ function partitionMoreFolders(
 	if (!enabled) {
 		return moreFolderSectionIds;
 	}
-	const workspaceSections = sections.filter(s => isSessionGroupingSection(s.id) && getSectionParentId(s.id) === undefined && !isPinnedHeader(s.id));
+	// A workspace without sessions, as the user's own lists, has nothing to cap: it stays in view, such as one just
+	// created, and doesn't count towards capping the others
+	const workspaceSections = sections.filter(s => isSessionGroupingSection(s.id) && getSectionParentId(s.id) === undefined && !isPinnedHeader(s.id) && s.sessions.length > 0);
 	// With only two workspaces, hiding one behind a "+1 more" row saves no space.
 	if (workspaceSections.length <= 2) {
 		return moreFolderSectionIds;

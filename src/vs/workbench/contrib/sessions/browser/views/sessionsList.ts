@@ -31,7 +31,7 @@ import { distinct } from '../../../../../base/common/arrays.js';
 import { ResourceMap } from '../../../../../base/common/map.js';
 import { Schemas } from '../../../../../base/common/network.js';
 import { URI } from '../../../../../base/common/uri.js';
-import { isEqual } from '../../../../../base/common/resources.js';
+import { basename, isEqual } from '../../../../../base/common/resources.js';
 import { localize } from '../../../../../nls.js';
 import { MenuId, IMenuService, MenuItemAction } from '../../../../../platform/actions/common/actions.js';
 import { ICommandService } from '../../../../../platform/commands/common/commands.js';
@@ -80,6 +80,7 @@ import { ISessionsNavigationService } from '../sessionsNavigationService.js';
 import { ISessionListModelChangeEvent, ISessionsListModelService, SessionListModelChangeKind, SessionSortEntry } from '../sessionsListModelService.js';
 import { getSessionGroupIdOfSection, getSessionGroupSectionId, ISessionGroup, ISessionGroupAppearance, ISessionGroupsService } from '../sessionGroupsService.js';
 import { IRecentSessionWorkspace, ISessionWorkspacesService } from '../../common/sessionWorkspaces.js';
+import { WORKSPACE_SUFFIX } from '../../../../../platform/workspace/common/workspace.js';
 import { EDIT_SESSION_GROUP_COMMAND_ID, EDIT_SESSION_WORKSPACE_COMMAND_ID, SESSION_WORKSPACE_EDITOR_WHEN } from '../workspaceEditor/sessionWorkspaceEditorCommands.js';
 import { ISessionSectionOrderService } from '../../../../services/sessions/browser/sessionSectionOrderService.js';
 import { IWorkbenchAssignmentService } from '../../../../services/assignment/common/assignmentService.js';
@@ -1880,7 +1881,13 @@ export class SessionsList extends Disposable implements ISessionsList {
 		const appliesScopeFilters = this.appliesScopeFilters();
 		const scopedByBar = inbox || appliesScopeFilters;
 		const ignoreEnvironmentExclusions = this.ignoresEnvironmentExclusions();
-		const listWorkspaces = separateGroupsAndWorkspaces ? this.createListWorkspaces(scoped || hasSessionScope || appliesScopeFilters) : undefined;
+		// The user's workspaces list without sessions unless a scope narrows the list, not merely as its scope filters show
+		const narrowed = this.isListNarrowedByScope();
+		const listWorkspaces = separateGroupsAndWorkspaces ? this.createListWorkspaces(narrowed) : undefined;
+		// The user's own workspaces list even without sessions, as the separate Workspaces header lists them
+		const listedWorkspaceLabels = grouping === SessionsGrouping.Workspace && !listWorkspaces && this._workspacesEnabled.get() && !this.hasFindPattern && !narrowed
+			? this.workspacesService.managedWorkspaces.get().map(workspace => this.getListedWorkspaceLabel(workspace))
+			: [];
 		const scopedProviderIds = this._agentHostFilterService.selectedHost?.providerIds;
 		const scheduledOnly = !!(this.options.schedulingEnabled?.get() && this.filters.isScheduledOnly());
 		const draftsSection = this.options.pendingSections?.get().find(section => section.id === 'drafts');
@@ -1914,6 +1921,7 @@ export class SessionsList extends Disposable implements ISessionsList {
 			sorting,
 			separateGroupsAndWorkspaces,
 			listWorkspaces,
+			listedWorkspaceLabels,
 			scoped,
 			hasSessionScope,
 			scopeBar,
@@ -3985,6 +3993,18 @@ export class SessionsList extends Disposable implements ISessionsList {
 	}
 
 	/**
+	 * The label a workspace without sessions lists under by label, which is the one its sessions list under: its workspace
+	 * file's name, else its folder's. It follows the name the Agent Host sessions provider gives a session's workspace
+	 * configuration (`readSessionWorkspaceConfig`), the file's base name without its suffix.
+	 */
+	private getListedWorkspaceLabel(workspace: IRecentSessionWorkspace): string {
+		const name = basename(workspace.uri);
+		// A standalone folder's URI is its folder, whose name is kept as it is
+		const isWorkspaceFile = !workspace.folders.some(folder => this.uriIdentityService.extUri.isEqual(folder, workspace.uri));
+		return isWorkspaceFile && name.endsWith(WORKSPACE_SUFFIX) ? name.slice(0, -WORKSPACE_SUFFIX.length) : name;
+	}
+
+	/**
 	 * The workspaces that the separate Workspaces header lists sessions under, for one rebuild: each workspace is looked up once.
 	 * The Agents window's own workspaces list even without sessions, unless a search or scope narrows the list.
 	 */
@@ -5027,6 +5047,14 @@ export class SessionsList extends Disposable implements ISessionsList {
 		return !!(this.options.scopePickFixed?.read(reader) || this.options.scopeBar?.read(reader) || this.options.scopeChips?.read(reader));
 	}
 
+	/**
+	 * Whether a scope narrows the list now: the list's own, a session scope, or a workspace or environment picked in its
+	 * scope filters. Scope filters that show but pick nothing narrow nothing.
+	 */
+	private isListNarrowedByScope(): boolean {
+		return !!this.options.scoped?.get() || !!this.options.sessionScope?.get() || this.appliesScopeFilters() && this.filters.hasInboxScope;
+	}
+
 	/** Whether the list includes the session before its workspaces filter bar and its source filters apply. */
 	isSessionInInventory(session: ISession, reader?: IReader): boolean {
 		return this._sessionsListModelService.isSessionListed(session, reader)
@@ -5355,9 +5383,23 @@ export class SessionsList extends Disposable implements ISessionsList {
 				workspacesByRow.set(row, workspace);
 			}
 		}
-		// Also the workspaces without sessions, whichever the list shows now
+		// Also the workspaces without sessions, whichever the list shows now. One without sessions in the list is listed by the
+		// label it lists under without them; one with sessions keeps their labels, such as the former name of a renamed one.
+		// Its listed label is still a row of that label, so a label it shares with another row is ambiguous, pinning neither.
+		const listedClaims = new Map<string, string>();
 		for (const workspace of this.workspacesService.managedWorkspaces.get()) {
-			workspacesByRow.set(`workspace:${lookup.getKey(workspace.uri)}`, workspace);
+			const row = `workspace:${lookup.getKey(workspace.uri)}`;
+			workspacesByRow.set(row, workspace);
+			const label = `workspace:${this.getListedWorkspaceLabel(workspace)}`;
+			if (!labelsByRow.has(row)) {
+				rowsByLabel.set(label, (rowsByLabel.get(label) ?? new Set()).add(row));
+				labelsByRow.set(row, new Set([label]));
+			} else {
+				listedClaims.set(row, label);
+			}
+		}
+		for (const [row, label] of listedClaims) {
+			rowsByLabel.get(label)?.add(row);
 		}
 		// A former key that several workspaces were renamed from is not known to be any one's
 		const formerKeys = (workspace: IRecentSessionWorkspace) => new Set((workspace.previousUris ?? []).map(uri => `workspace:${lookup.getKey(uri)}`));
